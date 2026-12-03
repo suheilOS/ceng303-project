@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Skeleton script to start the Student Information System (PostgreSQL + C++ CLI).
+# Start the Student Information System (PostgreSQL + C++ CLI).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,33 +9,98 @@ ENV_FILE="${PROJECT_ROOT}/.env"
 cleanup() {
     local exit_code=$?
     if [[ ${exit_code} -ne 0 ]]; then
-        echo "[start.sh] Error encountered (exit code: ${exit_code}). Cleaning up..." >&2
+        echo "[start.sh] Error encountered (exit code: ${exit_code})." >&2
     fi
 }
 trap cleanup EXIT
 
 load_env() {
-    if [[ -f "${ENV_FILE}" ]]; then
-        set -a
-        # shellcheck disable=SC1090
-        source "${ENV_FILE}"
-        set +a
+    if [[ ! -f "${ENV_FILE}" ]]; then
+        echo "[start.sh] Missing ${ENV_FILE}. Copy .env.example to .env first." >&2
+        exit 1
+    fi
+
+    set -a
+    # shellcheck disable=SC1090
+    source "${ENV_FILE}"
+    set +a
+
+    : "${POSTGRES_DB:?POSTGRES_DB must be set in .env}"
+    : "${POSTGRES_USER:?POSTGRES_USER must be set in .env}"
+    : "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}"
+    : "${POSTGRES_HOST:?POSTGRES_HOST must be set in .env}"
+    : "${POSTGRES_PORT:?POSTGRES_PORT must be set in .env}"
+    : "${DOCKER_NETWORK:?DOCKER_NETWORK must be set in .env}"
+    : "${POSTGRES_VOLUME:?POSTGRES_VOLUME must be set in .env}"
+}
+
+ensure_network() {
+    if docker network inspect "${DOCKER_NETWORK}" >/dev/null 2>&1; then
+        echo "[start.sh] Network '${DOCKER_NETWORK}' already exists."
     else
-        echo "[start.sh] Warning: ${ENV_FILE} not found; using placeholder defaults."
+        echo "[start.sh] Creating network '${DOCKER_NETWORK}'..."
+        docker network create --driver bridge "${DOCKER_NETWORK}" >/dev/null
     fi
 }
 
-main() {
-    echo "[start.sh] Initializing Student Information System..."
-    load_env
+ensure_volume() {
+    if docker volume inspect "${POSTGRES_VOLUME}" >/dev/null 2>&1; then
+        echo "[start.sh] Volume '${POSTGRES_VOLUME}' already exists."
+    else
+        echo "[start.sh] Creating volume '${POSTGRES_VOLUME}'..."
+        docker volume create "${POSTGRES_VOLUME}" >/dev/null
+    fi
+}
 
-    # TODO(issue #4): Create private Docker network and named volume (idempotent)
-    # TODO(issue #4): Start PostgreSQL container on the private network
-    # TODO(issue #4): Wait for PostgreSQL readiness using pg_isready
+start_postgres() {
+    if docker ps --filter "name=^/${POSTGRES_HOST}$" --filter "status=running" -q | grep -q .; then
+        echo "[start.sh] PostgreSQL container '${POSTGRES_HOST}' is already running."
+        return
+    fi
+
+    if docker ps -a --filter "name=^/${POSTGRES_HOST}$" -q | grep -q .; then
+        echo "[start.sh] Starting existing PostgreSQL container '${POSTGRES_HOST}'..."
+        docker start "${POSTGRES_HOST}" >/dev/null
+    else
+        echo "[start.sh] Launching PostgreSQL container '${POSTGRES_HOST}'..."
+        docker run -d \
+            --name "${POSTGRES_HOST}" \
+            --network "${DOCKER_NETWORK}" \
+            -v "${POSTGRES_VOLUME}:/var/lib/postgresql" \
+            -e "POSTGRES_DB=${POSTGRES_DB}" \
+            -e "POSTGRES_USER=${POSTGRES_USER}" \
+            -e "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}" \
+            postgres:latest >/dev/null
+    fi
+}
+
+wait_for_postgres() {
+    local max_attempts=30
+    local attempt=1
+
+    echo "[start.sh] Waiting for PostgreSQL to be ready..."
+    until docker exec "${POSTGRES_HOST}" pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" >/dev/null 2>&1; do
+        if [[ ${attempt} -ge ${max_attempts} ]]; then
+            echo "[start.sh] PostgreSQL did not become ready in time." >&2
+            exit 1
+        fi
+        attempt=$((attempt + 1))
+        sleep 1
+    done
+    echo "[start.sh] PostgreSQL is ready."
+}
+
+main() {
+    load_env
+    ensure_network
+    ensure_volume
+    start_postgres
+    wait_for_postgres
+
     # TODO(issue #5): Build C++ application Docker image
     # TODO(issue #5): Run C++ application container on the private network
 
-    echo "[start.sh] Skeleton execution complete."
+    echo "[start.sh] Startup complete."
 }
 
 main "$@"
