@@ -32,6 +32,8 @@ load_env() {
     : "${POSTGRES_PORT:?POSTGRES_PORT must be set in .env}"
     : "${DOCKER_NETWORK:?DOCKER_NETWORK must be set in .env}"
     : "${POSTGRES_VOLUME:?POSTGRES_VOLUME must be set in .env}"
+    : "${APP_CONTAINER:?APP_CONTAINER must be set in .env}"
+    : "${DOCKER_IMAGE:?DOCKER_IMAGE must be set in .env}"
 }
 
 ensure_network() {
@@ -90,15 +92,38 @@ wait_for_postgres() {
     echo "[start.sh] PostgreSQL is ready."
 }
 
+build_app_image() {
+    echo "[start.sh] Building application image '${DOCKER_IMAGE}'..."
+    docker build -t "${DOCKER_IMAGE}" "${PROJECT_ROOT}"
+}
+
+start_app() {
+    if docker ps --filter "name=^/${APP_CONTAINER}$" --filter "status=running" -q | grep -q .; then
+        echo "[start.sh] Application container '${APP_CONTAINER}' is already running."
+        return
+    fi
+
+    if docker ps -a --filter "name=^/${APP_CONTAINER}$" -q | grep -q .; then
+        echo "[start.sh] Starting existing application container '${APP_CONTAINER}'..."
+        docker start "${APP_CONTAINER}" >/dev/null
+    else
+        echo "[start.sh] Launching application container '${APP_CONTAINER}'..."
+        docker run -d \
+            --name "${APP_CONTAINER}" \
+            --network "${DOCKER_NETWORK}" \
+            --env-file "${ENV_FILE}" \
+            "${DOCKER_IMAGE}" >/dev/null
+    fi
+}
+
 main() {
     load_env
     ensure_network
     ensure_volume
     start_postgres
     wait_for_postgres
-
-    # TODO(issue #5): Build C++ application Docker image
-    # TODO(issue #5): Run C++ application container on the private network
+    build_app_image
+    start_app
 
     echo "[start.sh] Startup complete."
 }
