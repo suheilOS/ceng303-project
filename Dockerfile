@@ -16,6 +16,7 @@ WORKDIR /app
 COPY CMakeLists.txt .
 COPY include/ include/
 COPY src/ src/
+COPY tests/ tests/
 
 RUN mkdir -p /app/logs \
     && cmake -S . -B build \
