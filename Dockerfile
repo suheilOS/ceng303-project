@@ -14,9 +14,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY CMakeLists.txt .
+COPY include/ include/
 COPY src/ src/
 
-RUN cmake -S . -B build && cmake --build build && cp build/sis /usr/local/bin/sis
+RUN mkdir -p /app/logs \
+    && cmake -S . -B build \
+    && cmake --build build \
+    && cp build/sis /usr/local/bin/sis
 
 # Keep container alive so CLI commands can be run via docker exec
 CMD ["sleep", "infinity"]
