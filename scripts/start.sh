@@ -3,38 +3,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-ENV_FILE="${PROJECT_ROOT}/.env"
-
-cleanup() {
-    local exit_code=$?
-    if [[ ${exit_code} -ne 0 ]]; then
-        echo "[start.sh] Error encountered (exit code: ${exit_code})." >&2
-    fi
-}
-trap cleanup EXIT
-
-load_env() {
-    if [[ ! -f "${ENV_FILE}" ]]; then
-        echo "[start.sh] Missing ${ENV_FILE}. Copy .env.example to .env first." >&2
-        exit 1
-    fi
-
-    set -a
-    # shellcheck disable=SC1090
-    source "${ENV_FILE}"
-    set +a
-
-    : "${POSTGRES_DB:?POSTGRES_DB must be set in .env}"
-    : "${POSTGRES_USER:?POSTGRES_USER must be set in .env}"
-    : "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}"
-    : "${POSTGRES_HOST:?POSTGRES_HOST must be set in .env}"
-    : "${POSTGRES_PORT:?POSTGRES_PORT must be set in .env}"
-    : "${DOCKER_NETWORK:?DOCKER_NETWORK must be set in .env}"
-    : "${POSTGRES_VOLUME:?POSTGRES_VOLUME must be set in .env}"
-    : "${APP_CONTAINER:?APP_CONTAINER must be set in .env}"
-    : "${DOCKER_IMAGE:?DOCKER_IMAGE must be set in .env}"
-}
+# shellcheck source=scripts/common.sh
+source "${SCRIPT_DIR}/common.sh"
+setup_trap "start.sh"
 
 ensure_network() {
     if docker network inspect "${DOCKER_NETWORK}" >/dev/null 2>&1; then
@@ -98,33 +69,30 @@ build_app_image() {
 }
 
 start_app() {
-    if docker ps --filter "name=^/${APP_CONTAINER}$" --filter "status=running" -q | grep -q .; then
-        echo "[start.sh] Application container '${APP_CONTAINER}' is already running."
-        return
-    fi
-
     if docker ps -a --filter "name=^/${APP_CONTAINER}$" -q | grep -q .; then
-        echo "[start.sh] Starting existing application container '${APP_CONTAINER}'..."
-        docker start "${APP_CONTAINER}" >/dev/null
+        echo "[start.sh] Recreating application container '${APP_CONTAINER}'..."
+        docker rm -f "${APP_CONTAINER}" >/dev/null
     else
         echo "[start.sh] Launching application container '${APP_CONTAINER}'..."
-        docker run -d \
-            --name "${APP_CONTAINER}" \
-            --network "${DOCKER_NETWORK}" \
-            --env-file "${ENV_FILE}" \
-            "${DOCKER_IMAGE}" >/dev/null
     fi
+
+    docker run -d \
+        --name "${APP_CONTAINER}" \
+        --network "${DOCKER_NETWORK}" \
+        --env-file "${ENV_FILE}" \
+        "${DOCKER_IMAGE}" >/dev/null
 }
 
 main() {
-    load_env
+    load_env "start.sh" \
+        POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD POSTGRES_HOST POSTGRES_PORT \
+        DOCKER_NETWORK POSTGRES_VOLUME APP_CONTAINER DOCKER_IMAGE
     ensure_network
     ensure_volume
     start_postgres
     wait_for_postgres
     build_app_image
     start_app
-
     echo "[start.sh] Startup complete."
 }
 
