@@ -15,3 +15,13 @@ target_link_libraries(sis_core PUBLIC pqxx pq)
 
 add_executable(sis src/main.cpp)
 target_link_libraries(sis PRIVATE sis_core)
+
+enable_testing()
+add_executable(sis_tests tests/test_main.cpp)
+target_link_libraries(sis_tests PRIVATE sis_core)
+
+foreach(test_name IN ITEMS
+    valid_id non_empty valid_email logger
+    db_schema db_add_list db_duplicate db_update db_delete cli_exit_codes)
+    add_test(NAME "${test_name}" COMMAND sis_tests "${test_name}")
+endforeach()
