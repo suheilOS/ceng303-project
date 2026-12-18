@@ -47,5 +47,4 @@ jobs:
           POSTGRES_DB: sis_db
           POSTGRES_USER: sis_user
           POSTGRES_PASSWORD: changeme
-          PATH: "${{ github.workspace }}/build:${{ env.PATH }}"
-        run: ctest --test-dir build --output-on-failure
+        run: PATH="${{ github.workspace }}/build:${PATH}" ctest --test-dir build --output-on-failure
